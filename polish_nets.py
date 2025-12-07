@@ -28,7 +28,7 @@ ABORT_TRAINING_BELOW_ACC = 0.5050   # if the validation accuracy reaches or fall
 EPOCHS = 1                          # train for 10 epochs
 NUM_SAMPLES = 10**7                 # create 10 million training samples
 NUM_VAL_SAMPLES = 10**7             # create 1 million validation samples
-BATCHSIZE = 10_000                    # training batch size
+BATCHSIZE = 100                   # training batch size
 
 def train_one_round(model,
                     X, Y, X_val, Y_val,

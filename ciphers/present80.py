@@ -15,14 +15,13 @@ plain_bits = 64
 key_bits = 80
 word_size = 4
 
-def WORD_SIZE():
-    return(64);
+WORD_SIZE = 64
 
-Sbox = np.uint8([0xc, 0x5, 0x6, 0xb, 0x9, 0x0, 0xa, 0xd, 0x3, 0xe, 0xf, 0x8, 0x4, 0x7, 0x1, 0x2])
-PBox = np.uint8([0, 16, 32, 48, 1, 17, 33, 49, 2, 18, 34, 50, 3, 19, 35, 51,
+Sbox = np.array([0xc, 0x5, 0x6, 0xb, 0x9, 0x0, 0xa, 0xd, 0x3, 0xe, 0xf, 0x8, 0x4, 0x7, 0x1, 0x2], dtype=np.uint8)
+PBox = np.array([0, 16, 32, 48, 1, 17, 33, 49, 2, 18, 34, 50, 3, 19, 35, 51,
         4, 20, 36, 52, 5, 21, 37, 53, 6, 22, 38, 54, 7, 23, 39, 55,
         8, 24, 40, 56, 9, 25, 41, 57, 10, 26, 42, 58, 11, 27, 43, 59,
-        12, 28, 44, 60, 13, 29, 45, 61, 14, 30, 46, 62, 15, 31, 47, 63])
+        12, 28, 44, 60, 13, 29, 45, 61, 14, 30, 46, 62, 15, 31, 47, 63], dtype=np.uint8)
 
 
 def SB(arr):
@@ -66,31 +65,37 @@ def encrypt(p, k, r):
 
 
 
-#convert_to_binary takes as input an array of ciphertext pairs
-#where the first row of the array contains the lefthand side of the ciphertexts,
-#the second row contains the righthand side of the ciphertexts,
-#the third row contains the lefthand side of the second ciphertexts,
-#and so on
-#it returns an array of bit vectors containing the same data
+# Convert array of integers to binary matrix
 def convert_to_binary(arr):
-  X = np.zeros((len(arr) * WORD_SIZE(),len(arr[0])),dtype=np.uint8);
-  for i in range(len(arr) * WORD_SIZE()):
-    index = i // WORD_SIZE();
-    offset = WORD_SIZE() - (i % WORD_SIZE()) - 1;
-    X[i] = (arr[index] >> offset) & 1;
-  X = X.transpose();
-  return(X);
+    num_samples = len(arr)
+    if arr.ndim == 1:
+        arr = arr.reshape(-1, 1)
+    num_words = arr.shape[1]
+    X = np.zeros((num_samples, num_words * WORD_SIZE), dtype=np.uint8)
+    for i in range(num_words):
+        for j in range(WORD_SIZE):
+            X[:, i*WORD_SIZE + j] = (arr[:, i] >> (WORD_SIZE - 1 - j)) & 1
+    return X
 
-# Convert_from_binary takes as input an n by num_bits binary matrix of type np.uint8, for n samples,
-# and converts it to an n by num_words array of type dtype.
+# Convert binary matrix to array of integers with overflow protection
 def convert_from_binary(arr, _dtype=np.uint64):
-  num_words = arr.shape[1]//WORD_SIZE()
-  X = np.zeros((len(arr), num_words),dtype=_dtype);
-  for i in range(num_words):
-    for j in range(WORD_SIZE()):
-        pos = WORD_SIZE()*i+j
-        X[:, i] += 2**(WORD_SIZE()-1-j)*arr[:, pos]
-  return(X);
+    num_samples = len(arr)
+    num_words = arr.shape[1] // WORD_SIZE
+    if _dtype in [np.uint32, np.uint64]:
+        max_shift = np.iinfo(_dtype).bits - 1
+    else:
+        max_shift = 63  # Default to 64-bit
+        
+    X = np.zeros((num_samples, num_words), dtype=_dtype)
+    for i in range(num_words):
+        result = np.zeros(num_samples, dtype=np.uint64)
+        for j in range(WORD_SIZE):
+            shift = WORD_SIZE - 1 - j
+            if shift > max_shift:
+                continue  # Skip shifts that would cause overflow
+            result = np.add(result, np.left_shift(arr[:, i*WORD_SIZE + j].astype(np.uint64), shift), casting='unsafe')
+        X[:, i] = result.astype(_dtype)
+    return X
 
 def check_testvector():
     p = np.zeros((1, 64), dtype = np.uint8)

@@ -21,7 +21,7 @@ logging.getLogger().setLevel(logging.INFO)
 
 nEval = 5 # number of evaluation datasets which are freshly generated
 num_val_samples = 10**6 # number of samples in each of the evaluation datasets
-batchsize = 5000
+batchsize = 200
 
 def evaluate_X_Y(model, X, Y):
     """Returns the accuracy, TPR, and TNR of the model(X) with ground-truth Y.

@@ -32,13 +32,32 @@ ABORT_TRAINING_BELOW_ACC = 0.505   # if the validation accuracy reaches or falls
 EPOCHS = 10                        # train for 10 epochs
 NUM_SAMPLES = 10**7                 # create 10 million training samples
 NUM_VAL_SAMPLES = 10**6             # create 1 million validation samples
-BATCHSIZE = 5000                    # training batch size
+BATCHSIZE = 100                # training batch size
 
 def cyclic_lr(num_epochs, high_lr, low_lr):
   res = lambda i: low_lr + ((num_epochs-1) - i % num_epochs)/(num_epochs-1) * (high_lr - low_lr);
   return(res);
 
 
+
+
+def make_train_data_related(cipher, input_diff, key_diff, n, rounds):
+    # Random plaintext
+    P0 = np.random.randint(0, 2**cipher.block_size, size=(n,), dtype=np.uint64)
+    P1 = P0 ^ input_diff
+
+    # Random key
+    K0 = np.random.randint(0, 2**cipher.key_size, size=(n,), dtype=np.uint64)
+    K1 = K0 ^ key_diff  # related key
+
+    # Encrypt với 2 khóa khác nhau
+    C0 = cipher.encrypt(P0, K0, rounds)
+    C1 = cipher.encrypt(P1, K1, rounds)
+
+    # Labels (0: random, 1: real)
+    Y = np.concatenate([np.ones(n//2, dtype=np.uint8), np.zeros(n//2, dtype=np.uint8)])
+    X = np.concatenate([C0[:, None], C1[:, None]], axis=1)
+    return X, Y
 
 def train_one_round(model,
                     X, Y, X_val, Y_val,

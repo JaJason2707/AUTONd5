@@ -3,15 +3,25 @@ import os
 from os import urandom
 from glob import glob
 import importlib
-import numpy as np
 import os
-import optimizer
-import train_nets
+# Defer importing heavy modules (numpy, optimizer, train_nets) until they're needed
+# to avoid import-time crashes on some systems. They will be imported inside
+# the functions that use them.
 import argparse
-
+import optimizer
+import warnings
+warnings.filterwarnings("ignore", category=RuntimeWarning)
+from heuristic_algorithms import (
+    sa_search,
+    ga_search,
+    gwo_search,
+    pso_search,
+    de_search,
+)
 
 def make_train_data(encryption_function, plain_bits, key_bits, n, nr, delta_state=0, delta_key=0):
     """TEMPORARY VERSION."""
+    import numpy as np
     keys0 = (np.frombuffer(urandom(n*key_bits),dtype=np.uint8)&1)
     keys0 = keys0.reshape(n, key_bits);
     pt0 = (np.frombuffer(urandom(n*plain_bits),dtype=np.uint8)&1).reshape(n, plain_bits);
@@ -29,17 +39,22 @@ def make_train_data(encryption_function, plain_bits, key_bits, n, nr, delta_stat
 
 # From an integer, returns a 1 X num_bits numpy uint8 array
 def integer_to_binary_array(int_val, num_bits):
+    import numpy as np
     return np.array([int(i) for i in bin(int_val)[2:].zfill(num_bits)], dtype = np.uint8).reshape(1, num_bits)
 
 
-def findGoodInputDifferences(cipher_name, scenario, output_dir, epsilon = 0.1):
+def findGoodInputDifferences(cipher_name, scenario, output_dir, epsilon = 0.1, method='de'):
+    print(f"Starting search with cipher: {cipher_name}, scenario: {scenario}, method: {method}")
     cipher = importlib.import_module('ciphers.' + cipher_name, package='ciphers')
     s = cipher.__name__[8:] + "_" + scenario
     plain_bits = cipher.plain_bits
     key_bits = cipher.key_bits
+    print(f"Using cipher with {plain_bits} plaintext bits and {key_bits} key bits")
     word_size = cipher.word_size
     encryption_function = cipher.encrypt
-    best_differences, highest_round = optimizer.optimize(plain_bits, key_bits, encryption_function, scenario = scenario, log_file=f'{output_dir}/{s}', epsilon = epsilon)
+    best_differences, highest_round = optimizer.optimize(plain_bits, key_bits, encryption_function, 
+                                                       scenario=scenario, log_file=f'{output_dir}/{s}', 
+                                                       epsilon=epsilon, method=method, cipher_name=cipher_name)
     return best_differences, highest_round
 
 
@@ -65,6 +80,7 @@ def trainNeuralDistinguishers(cipher_name, scenario, output_dir, input_differenc
     else:
         input_size = plain_bits
     results['Difference'] = diff_str
+    import train_nets
     for net in nets:
         print(f'Training {net} for input difference {diff_str}, starting from round {starting_round}...')
         results[net] = {}
@@ -99,29 +115,60 @@ def parse_and_validate():
             help=f'the scenario, either single-key or related-key', default = 'single-key')
     parser.add_argument('-o', '--output', type=str, nargs='?', default ='results',
             help=f'the folder where to store the experiments results')
+    parser.add_argument('-m', '--method', type=str, nargs='?', default='de',
+        choices=['de', 'ga', 'sa', 'gwo', 'pso', 'aco'], 
+        help='the search method to use: de (Differential Evolution), ga (Genetic Algorithm), sa (Simulated Annealing), gwo (Grey Wolf Optimizer), pso (Particle Swarm Optimization), aco (Ant Colony Optimization)')
     arguments = parser.parse_args()
     cipher_name = arguments.cipher
     scenario = arguments.scenario
     output_dir = arguments.output
+    method = arguments.method
     if cipher_name not in ciphers_list:
         raise Exception(f'Cipher name error: it has to be one of {ciphers_list}.')
     if scenario not in scenarios_list:
         raise Exception(f'Scenario name error: it has to be one of {scenarios_list}.')
     if not os.path.exists(output_dir):
         os.makedirs(output_dir)
-    return cipher_name, scenario, output_dir
+    return cipher_name, scenario, output_dir, method
 
-if __name__ == "__main__":
-    cipher_name, scenario, output_dir = parse_and_validate()
+
+
+def main_entry(cipher_name, scenario='single-key', output_dir='results', method='evolutionary', epsilon=0.1):
+    """Main entry point for the neural cryptanalysis pipeline.
+    
+    Args:
+        cipher_name (str): Name of the cipher to analyze (e.g., 'speck3264')
+        scenario (str): Analysis scenario - 'single-key' or 'related-key'
+        output_dir (str): Directory to store results
+        method (str): Search method - 'de' or 'evolutionary'
+        epsilon (float): Epsilon parameter for finding close input differences
+    
+    Returns:
+        tuple: (best_differences, highest_round, results) - The found differences,
+               highest successful round, and neural distinguisher results
+    """
+    if not os.path.exists(output_dir):
+        os.makedirs(output_dir)
+        
     s = cipher_name + "_" + scenario
-    epsilon = 0.1
     print("\n")
     print("=" * 70)
     print(f"PART 1: Finding the {epsilon}-close input differences and the `highest round` using the evolutionary optimizer for ", s, "...")
-    best_differences, highest_round = findGoodInputDifferences(cipher_name, scenario, output_dir, epsilon)
+    
+    best_differences, highest_round = findGoodInputDifferences(cipher_name, scenario, output_dir, epsilon, method)
     print(f'Found {len(best_differences)} {epsilon}-close differences: {[hex(x) for x in best_differences]}. \nThe highest round with a bias score above the threshold was {highest_round}. \nThe best differences and their scores for each round are stored under {output_dir}/{s}, and the full list of differences along with their weighted scores are stored under {output_dir}/{s}_best_weighted_differences.csv.')
+    
     print("=" * 70)
     print(f"PART 2: Training DBitNet using the simple training pipeline...")
-    # Training the neural distinguisher, starting from two round before the last biased round detected by the optimizer
+    
+    results = []
     for input_difference in best_differences:
-        results = trainNeuralDistinguishers(cipher_name, scenario, output_dir, input_difference, max(1, highest_round-1), nets =['dbitnet'])
+        result = trainNeuralDistinguishers(cipher_name, scenario, output_dir, input_difference, 
+                                         max(1, highest_round-1), nets=['dbitnet'])
+        results.append(result)
+        
+    return best_differences, highest_round, results
+
+if __name__ == "__main__":
+    cipher_name, scenario, output_dir, method = parse_and_validate()
+    main_entry(cipher_name, scenario, output_dir, method)

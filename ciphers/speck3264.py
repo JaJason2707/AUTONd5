@@ -95,13 +95,14 @@ def convert_to_binary(arr):
 # Convert_from_binary takes as input an n by num_bits binary matrix of type np.uint8, for n samples, 
 # and converts it to an n by num_words array of type dtype.
 def convert_from_binary(arr, _dtype=np.uint16):
-  num_words = arr.shape[1]//WORD_SIZE()
-  X = np.zeros((len(arr), num_words),dtype=_dtype);
-  for i in range(num_words):
-    for j in range(WORD_SIZE()):
-        pos = WORD_SIZE()*i+j
-        X[:, i] += 2**(WORD_SIZE()-1-j)*arr[:, pos]
-  return(X);
+    num_words = arr.shape[1]//WORD_SIZE()
+    X = np.zeros((len(arr), num_words), dtype=_dtype)
+    for i in range(num_words):
+        for j in range(WORD_SIZE()):
+            pos = WORD_SIZE()*i+j
+            # Use astype to ensure proper type conversion
+            X[:, i] = X[:, i] + ((arr[:, pos].astype(_dtype) * (2**(_dtype(WORD_SIZE()-1-j)))).astype(_dtype))
+    return X
 
 
 def check_testvectors():
@@ -112,7 +113,6 @@ def check_testvectors():
   c = convert_from_binary(encrypt(pb, kb, 22))
   assert np.all(c[0] == [0xa868, 0x42f2])
 
-check_testvectors()
-
-
-
+if __name__ == "__main__":
+    check_testvectors()
+    print("Test vectors verified successfully!")

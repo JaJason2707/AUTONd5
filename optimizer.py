@@ -8,9 +8,27 @@ from types import FunctionType
 from timeit import default_timer as timer
 import numpy as np
 import pandas as pd
+from heuristic_algorithms import (
+    de_search,
+    ga_search,
+    sa_search,
+    gwo_search,
+    pso_search,
+    aco_search
+)
 
 NUM_GENERATIONS = 5    # 50 in the paper, set to 5 here for demonstration
 NUM_SAMPLES = 10**3      # 10**4 in the paper. The number of samples used to compute the bias score
+
+# Map method names to their corresponding search functions
+SEARCH_METHODS = {
+    'de': de_search,
+    'ga': ga_search,
+    'sa': sa_search,
+    'gwo': gwo_search,
+    'pso': pso_search,
+    'aco': aco_search
+}
 
 def bitArrayToIntegers(arr):
     packed = np.packbits(arr,  axis = 1)
@@ -22,21 +40,32 @@ def empirical_threshold_estimation(n, plain_bits):
     scores = np.average(np.abs(0.5-np.average(bits, axis = 1)), axis=1)
     return scores
 
-# Computes the bias scores of several candidate_differences, based on the initial plaintexts and keys pt0, keys and the corresponding ciphertexts C0, for nr rounds of a cipher with plain_bits plaintext bits and key_bits key bits.
-def evaluate_multiple_differences(candidate_differences, pt0, keys, C0, nr, plain_bits, key_bits, encrypt, scenario = "single-key"):
-    dp = candidate_differences[:, :plain_bits]
-    pt1   = (np.broadcast_to(dp[:, None, :], (len(candidate_differences), len(pt0), plain_bits))^pt0).reshape(-1, plain_bits)
-    if scenario == "related-key":
-        dk = candidate_differences[:, plain_bits: ]
-    else:
-        dk = np.zeros((len(candidate_differences), key_bits), dtype=np.uint8)
-    keys1 = (np.broadcast_to(dk[:, None, :], (len(candidate_differences), len(pt0), key_bits))^keys).reshape(-1, key_bits)
-    C1 = encrypt(pt1, keys1, nr)
-    differences_in_output =  C1.reshape(len(candidate_differences), len(pt0),-1)^C0
-    scores = np.average(np.abs(0.5-np.average(differences_in_output, axis = 1)), axis=1)
-    zero_diffs = np.where(np.sum(candidate_differences, axis = 1)==0)
-    scores[zero_diffs] = 0
-    return scores
+# Computes the bias scores using the improved compute_bias function
+def evaluate_multiple_differences(candidate_differences, pt0, keys, C0, nr, plain_bits, key_bits, encrypt, scenario="single-key", cipher_name=None):
+    from heuristic_algorithms import compute_bias
+    scores = []
+    
+    for diff in candidate_differences:
+        if scenario == "related-key":
+            # Chia difference thành phần plaintext và key
+            diff_p = diff[:plain_bits]
+            diff_k = diff[plain_bits:]
+            # Tính bias score với cả plaintext và key difference
+            result = compute_bias(diff_p, plain_bits, key_bits, encrypt, num_rounds=nr,
+                               key_difference=diff_k, cipher_name=cipher_name, scenario=scenario)
+        else:
+            # Chỉ sử dụng plaintext difference
+            result = compute_bias(diff, plain_bits, key_bits, encrypt, num_rounds=nr,
+                               cipher_name=cipher_name, scenario=scenario)
+        
+        # Extract weighted bias score from result
+        if isinstance(result, tuple) and len(result) >= 3:
+            weighted_bias = result[2]  # Get weighted_bias from tuple
+            scores.append(weighted_bias)
+        else:
+            scores.append(0.0)  # Fallback nếu không có weighted bias
+    
+    return np.array(scores)
 
 # Evolutionary algorithm based on the encryption function f, running for n generations, using differences of num_bits bits, a population size of L, an optional initial population gen, and verbosity set to 0 for silent or 1 for verbose.
 def evo(f, n=NUM_GENERATIONS, num_bits=32, L = 32, gen=None, verbose = 0):
@@ -131,33 +160,48 @@ def PrettyPrintBestNDifferences(differences, scores, n, scenario, plain_bits, ke
     return resStr, sorted_diffs[-n:], diffs_to_print
 
 
-def optimize(plain_bits, key_bits, encryption_function, nb_samples=NUM_SAMPLES, scenario = "single-key", log_file = None, epsilon=0.1):
-    allDiffs = None
-    totalScores = {}
-    diffs = None
-    T = 0.05 # The bias score threshold
+def optimize(plain_bits, key_bits, encryption_function, nb_samples=NUM_SAMPLES, scenario="single-key", log_file=None, epsilon=0.1, method="de", cipher_name=None):
+    # Initialize variables
+    T = 0.05  # The bias score threshold
     current_round = 1
-    if scenario == "single-key":
-        bits_to_search = plain_bits
-    else:
-        bits_to_search = plain_bits+key_bits
-    while True:
-        print("Evaluating differences at round ", current_round)
-        keys0 = (np.frombuffer(urandom(nb_samples*key_bits),dtype=np.uint8)&1).reshape(nb_samples, key_bits);
-        pt0 = (np.frombuffer(urandom(nb_samples*plain_bits),dtype=np.uint8)&1).reshape(nb_samples, plain_bits);
-        C0 = encryption_function(pt0, keys0, current_round)
-        #diffs, scores = evo(f=lambda x: evaluate_multiple_differences(x, pt0, keys0, C0, current_round, plain_bits, key_bits, encryption_function), num_bits = bits_to_search, L=32, gen=None)
-        # The initial set of differences can be set to None, or to the differences returned for the previous round. We use the second option here, as opposed to the first (above) in the paper.
-        diffs, scores = evo(f=lambda x: evaluate_multiple_differences(x, pt0, keys0, C0, current_round, plain_bits, key_bits, encryption_function, scenario=scenario), num_bits = bits_to_search, L=32, gen=diffs, verbose = 1)
-        if allDiffs is None:
-            allDiffs = diffs
-        else:
-            allDiffs = np.concatenate([allDiffs, diffs])
-        if scores[-1] < T:
-            highest_non_random_round = current_round-1
-            break
-        current_round += 1
+    bits_to_search = plain_bits + key_bits if scenario == "related-key" else plain_bits
 
+    # Find the highest round where we can still find significant differences
+    while True:
+        print(f"Evaluating differences at round {current_round}")
+        
+        # Select and use the appropriate search method
+        if method in SEARCH_METHODS:
+            print(f"Using {method} search...")
+            search_func = SEARCH_METHODS[method]
+            allDiffs = search_func(plain_bits, key_bits, encryption_function, num_rounds=current_round)
+            
+            # Handle differences based on scenario
+            if scenario == "single-key":
+                allDiffs = allDiffs.reshape(1, -1)
+            else:
+                # For related-key, generate both plaintext and key differences
+                total_bits = plain_bits + key_bits
+                if allDiffs.shape[1] != total_bits:
+                    # If the algorithm only returned plaintext differences, expand to include key differences
+                    temp_diffs = np.random.randint(0, 2, (allDiffs.shape[0], total_bits), dtype=np.uint8)
+                    temp_diffs[:, :plain_bits] = allDiffs
+                    allDiffs = temp_diffs
+                
+            # Test if we should continue to next round
+            keys0 = (np.frombuffer(urandom(nb_samples*key_bits),dtype=np.uint8)&1).reshape(nb_samples, key_bits)
+            pt0 = (np.frombuffer(urandom(nb_samples*plain_bits),dtype=np.uint8)&1).reshape(nb_samples, plain_bits)
+            C0 = encryption_function(pt0, keys0, current_round)
+            scores = evaluate_multiple_differences(allDiffs, pt0, keys0, C0, current_round, plain_bits, key_bits, encryption_function, scenario=scenario, cipher_name=cipher_name)
+            
+            if np.max(scores) < T:
+                highest_non_random_round = current_round - 1
+                break
+                
+            current_round += 1
+        else:
+            raise ValueError(f"Unknown search method: {method}. Must be one of {list(SEARCH_METHODS.keys())}")
+    
     # Reevaluate all differences for best round:
     finalScores = {i:None for i in range(1, current_round)}
     allDiffs = np.unique(allDiffs, axis=0)
