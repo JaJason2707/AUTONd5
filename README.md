@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # AutoND: A Cipher-Agnostic Neural Training Pipeline  with Automated Finding of Good Input Differences
 
 ## Note 
@@ -230,3 +231,7 @@ conda install pandas
 pip install ray
 ```
 On [GoogleColaboratory](https://colab.research.google.com/) the code will run out-of-the-box without any additional installations.
+=======
+# AUTONd5
+Final Contest 
+>>>>>>> 443f1c0356020b7d27cfaa90e6b987cc1a46b319
